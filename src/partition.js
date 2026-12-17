@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENRICHED_DIR, MAX_PART_SIZE_BYTES } from './config.js';
+import { ARCHIVE_FILENAME, PART_PATTERN, readArchiveIndex } from './archive-index.js';
 
 class EnrichedPart {
     constructor(filePath, partNum, items = []) {
@@ -26,9 +27,11 @@ export class PartitionManager {
         this.silent = options.silent ?? false;
         this.lightweight = options.lightweight ?? true;
         this.parts = [];
-        this.allIds = new Set();
-        this.allCodes = new Set();
-        this.allSlugs = new Set();
+        const archived = readArchiveIndex(path.join(path.dirname(enrichedDir), ARCHIVE_FILENAME));
+        this.allIds = new Set(archived.ids);
+        this.allCodes = new Set(archived.codes);
+        this.allSlugs = new Set(archived.slugs);
+        this.lastArchivedPart = archived.lastPart;
         this.index = new Map(); // identifier -> { part, itemIndex } (only used when lightweight=false)
         this.activePart = null;
         this._init();
@@ -40,11 +43,10 @@ export class PartitionManager {
         }
 
         const files = fs.readdirSync(this.enrichedDir);
-        const partRegex = /^javhd_enriched_part(\d+)\.json$/;
         const partFiles = [];
 
         for (const f of files) {
-            const match = f.match(partRegex);
+            const match = f.match(PART_PATTERN);
             if (match) {
                 partFiles.push({ file: f, partNum: parseInt(match[1], 10) });
             }
@@ -53,8 +55,9 @@ export class PartitionManager {
         partFiles.sort((a, b) => a.partNum - b.partNum);
 
         if (partFiles.length === 0) {
-            const initialPath = path.join(this.enrichedDir, 'javhd_enriched_part1.json');
-            const p = new EnrichedPart(initialPath, 1, []);
+            const nextNum = this.lastArchivedPart + 1;
+            const initialPath = path.join(this.enrichedDir, `javhd_enriched_part${nextNum}.json`);
+            const p = new EnrichedPart(initialPath, nextNum, []);
             this.parts.push(p);
             this.activePart = p;
             return;
@@ -107,7 +110,8 @@ export class PartitionManager {
         this.activePart = this.parts[this.parts.length - 1];
 
         // Check if latest part is already full
-        if (this.activePart.size >= this.maxPartSizeBytes || this.activePart.items === null) {
+        if (this.activePart.partNum <= this.lastArchivedPart ||
+            this.activePart.size >= this.maxPartSizeBytes || this.activePart.items === null) {
             this._rotateNewPart();
         }
 
@@ -122,7 +126,7 @@ export class PartitionManager {
             prevPart.itemCount = prevPart.items.length;
             prevPart.items = null; // Free memory of rotated closed partition
         }
-        const nextNum = this.parts.length + 1;
+        const nextNum = Math.max(this.activePart.partNum, this.lastArchivedPart) + 1;
         const nextPath = path.join(this.enrichedDir, `javhd_enriched_part${nextNum}.json`);
         console.log(`[PartitionManager] 📦 Active partition reached limit (${(this.activePart.size / (1024 * 1024)).toFixed(1)} MB). Creating ${path.basename(nextPath)}`);
         const newPart = new EnrichedPart(nextPath, nextNum, []);

@@ -2,6 +2,15 @@
 
 High-performance, resilient scraper and database builder for [JAVHD.today](https://javhd.today) with zero external npm dependencies, automatic 85 MB dataset partitioning (to strictly comply with GitHub's 100 MB file limit), multi-server streaming embed extraction, and self-cascading GitHub Actions workflow orchestration.
 
+## Archive completed partitions and resume enrichment
+
+1. Let any running enrichment jobs finish. Back up the partitions you plan to remove.
+2. Run **Build JAVHD Archive Index** from GitHub Actions on `main`. It indexes the current enrichment partitions and commits `data/archived-enrichment.json`. To build it locally from backup files, run `node src/archive-index.js <backup-directory>` and commit the resulting index.
+3. After the index is committed, remove only the backed-up partition files and commit the deletions. Keep `data/catalog/`, `data/checkpoint.json`, and `data/archived-enrichment.json`.
+4. Run the enrichment workflow. Archived entries still count as enriched, and new partitions use numbers above the archived ones.
+
+Repeat the index step before removing later partitions. The index merges new keys with those from earlier archives.
+
 ---
 
 ## 🏗️ Architecture & Features
